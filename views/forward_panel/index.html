@@ -181,6 +181,16 @@
                   <div class="form-grid graph-form-grid">
                     <label class="field field-check"><input type="checkbox" id="graph-hide-header" /><span>隐藏来源信息头</span></label>
                   </div>
+                  <div class="form-grid graph-form-grid">
+                    <label class="field">
+                      <span class="field-label">翻译源语言（留空 = 自动检测）</span>
+                      <input class="input" id="graph-translate-source" type="text" maxlength="20" placeholder="auto / zh / en / ja" spellcheck="false" />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">翻译目标语言（留空 = 不翻译）</span>
+                      <input class="input" id="graph-translate-target" type="text" maxlength="20" placeholder="zh-Hans / en / ja" spellcheck="false" />
+                    </label>
+                  </div>
                 </div>
               </details>
               <details class="graph-section" open>

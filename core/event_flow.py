@@ -10,6 +10,7 @@ from .forward import _chain_has_media, _expand_forward_components, _is_single_fo
 from .content import _content_types_for, _digest_chain_for_types, _digest_types_for, _filter_chain_by_types, _should_attach_header
 from .queue import _is_send_timeout, _send_with_timeout_retry
 from .tracker import _chain_media, _chain_summary, _forward_record_preview, _track_forward
+from .translate import _translate_chain
 from ..utils.media import _prepare_chain_fallback, _prepare_chain_for_forward, _prepare_chain_for_queue
 
 
@@ -65,6 +66,9 @@ async def _forward_event(self, event: AstrMessageEvent, source_umo: str,
         # 同一条源消息发往多个目标时共享的标识：定时汇总按目标分池，规则目标变更
         # 校对时靠它识别「这些是同一批消息的副本」，避免重复投递
         digest_msg_id = f"{source_umo}#{time.time_ns()}#{secrets.token_hex(3)}"
+        # 事件级翻译缓存：同一源消息命中多条规则/多个目标时只翻译一次、共用译文，
+        # 避免各规则分别调用 AI（有的超时走机器翻译、有的没超时走 AI）导致译文不一致
+        translate_cache: dict = {}
 
         for rid, rule in rules:
             targets = self._umo_list(rule, "target_umo")
@@ -191,7 +195,7 @@ async def _forward_event(self, event: AstrMessageEvent, source_umo: str,
             # 和不可见字符（原生转发、队列原生、汇总逐条都会单独发头）。
             header_text = ""
             if _should_attach_header(rule, allowed):
-                header_text = self._format_origin_header(event, source_umo) + "\n\n\u200b"
+                header_text = self._format_origin_header(event, source_umo) + " "
             header_solo = header_text.rstrip("\n\u200b")
 
             # 是否含媒体组件（含合并转发节点内的媒体，决定失败时是否值得本地化后重试）。
@@ -296,6 +300,9 @@ async def _forward_event(self, event: AstrMessageEvent, source_umo: str,
                     base_chain = _textify_at_chain(message_chain)
                 # 目标平台不支持合并转发时降级为文本占位（跨平台目标）
                 base_chain = self._degrade_forward_for_target(base_chain, target)
+                # 规则级翻译：把正文 Plain 文本翻成规则配置的目标语言再发送
+                # （来源信息头在 base_chain 之外拼接，保持原样不翻译）
+                base_chain = await _translate_chain(self, base_chain, rule, translate_cache)
                 target_header = "" if header_sent else header_text
                 new_chain = base_chain if not target_header else [Plain(text=target_header)] + base_chain
 

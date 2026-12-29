@@ -11,6 +11,7 @@ import asyncio
 import base64
 import copy
 import mimetypes
+import re
 import secrets
 import time
 from pathlib import Path
@@ -147,6 +148,41 @@ _GLOBAL_SETTINGS_FIELDS: list[dict] = [
     {"key": "default_content_types", "group": "基础设置", "type": "content_types",
      "label": "默认转发的内容类型", "default": ["plain", "image", "face", "record", "video", "file", "at", "forward", "other"],
      "hint": "新建规则默认转发的内容类型；指令消息默认不转发，需要时勾「指令」。"},
+    {"key": "translate_api_url", "group": "基础设置", "type": "text", "wide": True,
+     "label": "翻译接口地址（LibreTranslate）", "default": "http://host.docker.internal:5000",
+     "hint": "LibreTranslate 服务地址；规则里填了翻译目标语言才会调用。"},
+    {"key": "translate_api_key", "group": "基础设置", "type": "text",
+     "label": "翻译接口 API Key", "default": "",
+     "hint": "LibreTranslate 开启 API Key 校验时填写，没有就留空。"},
+    {"key": "translate_timeout_seconds", "group": "基础设置", "type": "int", "min": 1, "max": 60,
+     "label": "翻译请求超时（秒）", "default": 8,
+     "hint": "单条文本翻译请求超时时间，超时或失败会保留原文转发。"},
+    {"key": "translate_engine", "group": "基础设置", "type": "select",
+     "label": "翻译引擎", "default": "mt",
+     "options": ["mt", "ai", "auto"],
+     "labels": ["机器翻译（LibreTranslate）", "AI 翻译（Chat Completions）", "自动（AI 优先，超时转机器翻译）"],
+     "hint": "机器翻译用 LibreTranslate 地址；AI 翻译用下方任意兼容 Chat Completions 的接口；自动模式先试 AI，超时改用机器翻译。"},
+    {"key": "translate_ai_base_url", "group": "基础设置", "type": "text", "wide": True,
+     "label": "AI 翻译接口 Base URL", "default": "",
+     "hint": "兼容 OpenAI Chat Completions 的地址，如 https://api.deepseek.com/v1，末尾不用写 /chat/completions。"},
+    {"key": "translate_ai_api_key", "group": "基础设置", "type": "text",
+     "label": "AI 翻译 API Key", "default": "",
+     "hint": "AI 翻译接口密钥；本地服务不需要就留空。"},
+    {"key": "translate_ai_model", "group": "基础设置", "type": "text",
+     "label": "AI 翻译模型", "default": "",
+     "hint": "模型名，如 deepseek-chat / qwen-plus / gpt-4o-mini。"},
+    {"key": "translate_ai_prompt", "group": "基础设置", "type": "text", "wide": True,
+     "label": "AI 翻译提示词", "default": "",
+     "hint": "可用占位符：{target_lang}（目标语言中文名）、{source_lang}（源语言中文名）；留空用默认提示词。"},
+    {"key": "translate_ai_reasoning_effort", "group": "基础设置", "type": "text",
+     "label": "AI 翻译思考强度（reasoning_effort）", "default": "",
+     "hint": "留空表示请求里不传该参数；可填 none / low / medium / high 等（按接口支持填写）。"},
+    {"key": "translate_ai_timeout_seconds", "group": "基础设置", "type": "int", "min": 1, "max": 120,
+     "label": "AI 翻译请求超时（秒）", "default": 30,
+     "hint": "单条文本 AI 翻译请求超时时间，超时或失败会保留原文转发。"},
+    {"key": "translate_auto_ai_timeout_seconds", "group": "基础设置", "type": "int", "min": 1, "max": 120,
+     "label": "自动模式等待 AI 的秒数", "default": 5,
+     "hint": "自动模式下 AI 超过这个秒数没返回就改用机器翻译，迟到的 AI 结果会被丢弃。"},
 
     {"key": "forward_keep_time", "group": "聊天记录转发", "type": "bool",
      "label": "聊天记录保留原始发送时间", "default": True,
@@ -418,6 +454,8 @@ def _rule_rows(self) -> list[dict]:
             "targets": self._umo_list(rule, "target_umo"),
             "enabled": bool(rule.get("enabled", True)),
             "hide_header": bool(rule.get("hide_header", False)),
+            "translate_source": str(rule.get("translate_source") or "").strip(),
+            "translate_target": str(rule.get("translate_target") or "").strip(),
             "cooldown": self._cooldown_for(rule),
             "cooldown_custom": rule.get("cooldown_seconds") is not None,
             "forward_mode": "digest" if digest_active else ("queue" if queue_interval > 0 else "direct"),
@@ -1083,6 +1121,22 @@ def _act_rule_quick_update(self, body: dict) -> str:
         rule["enabled"] = bool(body.get("enabled"))
     if "hide_header" in body:
         rule["hide_header"] = bool(body.get("hide_header"))
+    if "translate_source" in body:
+        ts = str(body.get("translate_source") or "").strip()
+        if ts:
+            if ts.lower() != "auto" and not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})?", ts):
+                raise PanelActionError("翻译源语言代码不合法（如 auto / zh / en / ja）")
+            rule["translate_source"] = ts
+        else:
+            rule.pop("translate_source", None)
+    if "translate_target" in body:
+        tt = str(body.get("translate_target") or "").strip()
+        if tt:
+            if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})?", tt):
+                raise PanelActionError("翻译目标语言代码不合法（如 zh / zh-Hans / en / ja）")
+            rule["translate_target"] = tt
+        else:
+            rule.pop("translate_target", None)
     changed_key = False
     if "targets" in body:
         targets = _split_umos(body.get("targets"))

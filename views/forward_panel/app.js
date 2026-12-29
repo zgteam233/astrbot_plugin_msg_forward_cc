@@ -125,6 +125,8 @@ const els = {
   graphSourceNewRule: document.getElementById("graph-source-new-rule"),
   graphEnabled: document.getElementById("graph-enabled"),
   graphHideHeader: document.getElementById("graph-hide-header"),
+  graphTranslateSource: document.getElementById("graph-translate-source"),
+  graphTranslateTarget: document.getElementById("graph-translate-target"),
   graphSources: document.getElementById("graph-sources"),
   graphTargets: document.getElementById("graph-targets"),
   graphContentTypes: document.getElementById("graph-content-types"),
@@ -2270,6 +2272,7 @@ function graphRuleNode(rule, pos, group) {
       <div class="tag-row">
         ${badge(modeLabel, modeTone)}
         ${rule.hide_header ? badge("隐藏来源头", "info") : ""}
+        ${rule.translate_target ? badge(`翻译→${rule.translate_target}`, "info") : ""}
         ${ctLabel ? badge(ctLabel, "info") : ""}
       </div>
     </div>`;
@@ -2660,6 +2663,8 @@ function renderGraphEditor() {
   if (els.graphRuleInfo) els.graphRuleInfo.innerHTML = ruleTagList(rule);
   renderGraphEnabledButton(Boolean(rule.enabled));
   els.graphHideHeader.checked = Boolean(rule.hide_header);
+  els.graphTranslateSource.value = rule.translate_source || "";
+  els.graphTranslateTarget.value = rule.translate_target || "";
   els.graphSources.value = (rule.sources || []).join("\n");
   els.graphTargets.value = (rule.targets || []).join("\n");
   els.graphCooldown.value = rule.cooldown_custom ? String(rule.cooldown ?? 0) : "";
@@ -3873,6 +3878,8 @@ function bindEvents() {
     const payload = {
       id,
       hide_header: els.graphHideHeader.checked,
+      translate_source: els.graphTranslateSource.value.trim(),
+      translate_target: els.graphTranslateTarget.value.trim(),
       sources: els.graphSources.value.trim(),
       targets: els.graphTargets.value.trim(),
       filter_mode: els.graphFilterMode.value,
