@@ -20,6 +20,7 @@ import json
 import re
 import urllib.error
 import urllib.request
+from collections import Counter
 
 from astrbot.api import logger
 from astrbot.core.message.components import Plain
@@ -434,6 +435,39 @@ def _looks_like_meta_reply(original: str, translated: str) -> bool:
     return False
 
 
+def _looks_like_repetition_loop(original: str, translated: str) -> bool:
+    """检测翻译接口卡进复读机（如「666图穷匕见这一款」被译成几百个 six-one）。
+
+    只在译文明显膨胀时启用，避免误伤用户刻意刷屏的重复原文。
+    """
+    o = (original or "").strip()
+    t = (translated or "").strip()
+    if len(t) < 60 or len(t) <= max(len(o) * 3, len(o) + 40):
+        return False
+    # 周期性子串复读：最短周期连续覆盖大半段译文
+    for period in range(1, min(40, len(t) // 4) + 1):
+        unit = t[:period]
+        if not any(ch.isalnum() for ch in unit):
+            continue
+        count = 0
+        pos = 0
+        while True:
+            idx = t.find(unit, pos)
+            if idx != pos or idx == -1:
+                break
+            count += 1
+            pos += period
+        if count >= 4 and count * period >= len(t) * 0.6:
+            return True
+    # 词汇多样性崩塌：只有极少几种词/字，或单一词占比过高
+    tokens = re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", t.lower())
+    if len(tokens) >= 24:
+        counts = Counter(tokens)
+        if len(counts) <= 4 or counts.most_common(1)[0][1] >= len(tokens) * 0.45:
+            return True
+    return False
+
+
 def _translate_ai_sync(text: str, source: str, target: str,
                        base_url: str, api_key: str, model: str,
                        prompt: str,
@@ -514,6 +548,8 @@ def _translate_ai_sync(text: str, source: str, target: str,
         result = wrapped
     if _looks_like_meta_reply(text, result):
         raise _TranslationRejected(f"模型未翻译（疑似反问/解释/拒译），回退原文: {result[:80]!r}")
+    if _looks_like_repetition_loop(text, result):
+        raise _TranslationRejected(f"模型输出复读机内容，回退原文: {result[:80]!r}")
     if not _output_matches_target(text, result, target):
         raise _TranslationRejected(f"模型输出不是目标语言（{target}），回退原文: {result[:60]!r}")
     return result
@@ -661,6 +697,11 @@ async def _translate_chain(self, chain, rule: dict, cache: dict | None = None):
                 )
                 out.append(comp)
                 continue
+            if translated and _looks_like_repetition_loop(body, translated):
+                logger.warning(
+                    f"⚠️ [astrbot_plugin_msg_forward_cc] 译文疑似复读机（{engine}，{source}→{target}），保留原文: {translated[:60]!r}"
+                )
+                translated = ""
             if translated and (
                 not _output_matches_target(body, translated, target)
                 or _looks_like_bad_short_translation(body, translated, target)
